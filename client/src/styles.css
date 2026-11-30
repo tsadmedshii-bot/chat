@@ -1899,3 +1899,174 @@ img.avatar {
   margin-top: 6px;
   flex-wrap: wrap;
 }
+
+/* ============================================================
+   4D дизайн — зөөлөн хөдөлгөөн (Шинэчлэл 21)
+   Зөвхөн CSS; сервер, migration, функц өөрчлөгдөөгүй.
+   Бүх хөдөлгөөн удаан (4–12 с), тайван. prefers-reduced-motion
+   үед бүгд унтарна (хэсгийн төгсгөлд харна уу).
+   ============================================================ */
+
+/* 1. Background дээр хөвдөг алтан оч — CSS-ээр, шинэ элементгүй.
+   body::before/::after нь тогтмол (fixed) давхарга; z-index: -1 тул
+   background зураг дээр, контент (текст, карт)-ын доор гарч,
+   бичгийг огт бүдгэрүүлэхгүй. */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-repeat: no-repeat;
+}
+
+body::before {
+  background-image:
+    radial-gradient(circle 3px at 8% 20%, rgba(212, 175, 55, 0.85), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 2px at 22% 70%, rgba(212, 175, 55, 0.7), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 4px at 38% 12%, rgba(212, 175, 55, 0.8), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 2px at 55% 85%, rgba(212, 175, 55, 0.65), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 3px at 68% 30%, rgba(212, 175, 55, 0.85), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 2px at 82% 60%, rgba(212, 175, 55, 0.7), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 3px at 93% 15%, rgba(212, 175, 55, 0.8), rgba(212, 175, 55, 0) 70%);
+  animation: sparkle-drift-a 9s ease-in-out infinite alternate;
+}
+
+body::after {
+  background-image:
+    radial-gradient(circle 2px at 15% 45%, rgba(255, 223, 128, 0.75), rgba(255, 223, 128, 0) 70%),
+    radial-gradient(circle 3px at 30% 88%, rgba(212, 175, 55, 0.8), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 2px at 48% 55%, rgba(255, 223, 128, 0.7), rgba(255, 223, 128, 0) 70%),
+    radial-gradient(circle 3px at 62% 8%, rgba(212, 175, 55, 0.85), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 2px at 78% 78%, rgba(212, 175, 55, 0.7), rgba(212, 175, 55, 0) 70%),
+    radial-gradient(circle 3px at 90% 40%, rgba(255, 223, 128, 0.8), rgba(255, 223, 128, 0) 70%);
+  animation: sparkle-drift-b 12s ease-in-out infinite alternate;
+}
+
+@keyframes sparkle-drift-a {
+  from { transform: translateY(10px); opacity: 0.35; }
+  to { transform: translateY(-14px); opacity: 0.9; }
+}
+
+@keyframes sparkle-drift-b {
+  from { transform: translateY(-8px); opacity: 0.85; }
+  to { transform: translateY(12px); opacity: 0.3; }
+}
+
+/* 2. Үндсэн товч — гялгар shine sweep (6 с тутамд нэг удаа
+   зөөлөн гүйх) + дарахад зөөлөн шигдэх. */
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.25s ease, filter 0.25s ease;
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: translateX(-180%) skewX(-15deg);
+  animation: btn-shine 6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.btn-primary:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.btn-primary:disabled::after {
+  animation: none;
+}
+
+@keyframes btn-shine {
+  0% { transform: translateX(-180%) skewX(-15deg); }
+  18% { transform: translateX(480%) skewX(-15deg); }
+  100% { transform: translateX(480%) skewX(-15deg); }
+}
+
+/* 3. Толгой хэсэг — брэнд дүрс + аватар зөөлөн амьсгалдах. */
+.brand-icon {
+  display: inline-block;
+  animation: brand-breathe 6s ease-in-out infinite;
+}
+
+@keyframes brand-breathe {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 8px rgba(124, 92, 255, 0.55));
+  }
+  50% {
+    transform: scale(1.07);
+    filter: drop-shadow(0 0 16px rgba(124, 92, 255, 0.85));
+  }
+}
+
+.site-header .avatar {
+  animation: avatar-breathe 7s ease-in-out infinite;
+}
+
+@keyframes avatar-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 175, 55, 0); }
+  50% { box-shadow: 0 0 14px 2px rgba(212, 175, 55, 0.35); }
+}
+
+/* 4. Карт, мессеж — hover дээр зөөлөн дээш хөвөх;
+   шинэ мессеж зөөлөн гарч ирэх (0.5 с, зөвхөн mount үед —
+   мессежүүд m.id түлхүүрээр тогтвортой render хийгддэг тул
+   poll бүрт дахин асахгүй; auto-scroll-д нөлөөлөхгүй). */
+.post-card,
+.message-body {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.post-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.message-body:hover {
+  transform: translateY(-1px);
+}
+
+.message,
+.dm-message {
+  animation: message-in 0.5s ease-out;
+}
+
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 5. Илгээх товч / CTA — зөөлөн гэрэлтэх pulse (4 с). */
+.message-form .btn-primary,
+.auth-card .btn-primary {
+  animation: cta-pulse 4s ease-in-out infinite;
+}
+
+@keyframes cta-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(124, 92, 255, 0.25); }
+  50% { box-shadow: 0 0 18px 2px rgba(124, 92, 255, 0.45); }
+}
+
+/* 6. Хөдөлгөөн бууруулах тохиргоо — бүх хөдөлгөөн унтарна
+   (typing заагчийн bounce ч мөн адил, цэгүүд хөдөлгөөнгүй харагдана). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  body::before,
+  body::after {
+    display: none;
+  }
+}
