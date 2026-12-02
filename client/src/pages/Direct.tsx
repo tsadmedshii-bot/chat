@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DirectConversation, DirectMessage, User } from '../../../shared/src/types';
 import { ApiError, deleteDm, editDm, getDmTyping, listDmConversations, listDmMessages, sendDm, toggleReaction, typingClear, typingPing } from '../api';
 import { EditedMark, ReactionBar, ReplyQuoteView, authorFontClass } from '../components/MessageParts';
-import { Avatar } from '../components/UserBadge';
+import { Avatar, AngelBadge } from '../components/UserBadge';
 
 export default function Direct({
   user,
@@ -239,7 +239,10 @@ export default function Direct({
             >
               <Avatar user={c.user} size="small" showDot onClick={() => onViewProfile(c.user.id)} />
               <span className="dm-item-main">
-                <span className="dm-item-name">{c.user.name}</span>
+                <span className="dm-item-name">
+                  {c.user.name}
+                  {c.user.isAngel && <AngelBadge />}
+                </span>
                 <span
                   className={previewFont ? `dm-item-preview ${previewFont}` : 'dm-item-preview'}
                   style={c.lastMessage && previewSender.textColor ? { color: previewSender.textColor } : undefined}
@@ -265,7 +268,10 @@ export default function Direct({
             <div className="dm-thread-head">
               <Avatar user={selected.user} size="small" showDot onClick={() => onViewProfile(selected.user.id)} />
               <div>
-                <strong>{selected.user.name}</strong>
+                <strong>
+                  {selected.user.name}
+                  {selected.user.isAngel && <AngelBadge />}
+                </strong>
                 <span className="muted small"> @{selected.user.username}</span>
                 <div className="muted small">{selected.user.online ? '🟢 Онлайн — одоо байна' : '⚪ Офлайн'}</div>
               </div>
@@ -361,7 +367,7 @@ export default function Direct({
                 Илгээх
               </button>
             </form>
-            <p className="muted small">💬 Мессежүүд 15 минутын дараа автоматаар устах болно.</p>
+            <p className="muted small">💬 Хувь чатын мессеж автоматаар устахгүй — устгахыг хүсвэл 🗑 товчийг дарна уу.</p>
           </>
         )}
       </div>

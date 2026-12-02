@@ -23,8 +23,38 @@ if (missing.length > 0) {
 }
 
 const app = express();
+// Railway нь нэг proxy давхаргаар дамжуулдаг — X-Forwarded-For-оос
+// жинхэнэ IP-г авна (rate limit-д хэрэглэнэ).
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
+
+/** Нэвтрэх/бүртгэлд rate limit (in-memory, instance тутамд) — нууц үг
+    таах (brute-force) болон их хэмжээгээр хуурамч хаяг бүртгүүлэхээс
+    сэргийлнэ. IP тутамд 15 минутанд 20 оролдлого; хэтэрвэл 429.
+    Ердийн хэрэглээ (1–3 оролдлого) огт хөндлөнгөөс оролцохгүй. */
+const authAttempts = new Map<string, { count: number; resetAt: number }>();
+const AUTH_LIMIT = 20;
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+app.use('/api/auth', (req, res, next) => {
+  if (req.method !== 'POST') {
+    next();
+    return;
+  }
+  const ip = req.ip ?? 'unknown';
+  const now = Date.now();
+  const rec = authAttempts.get(ip);
+  if (rec && now < rec.resetAt) {
+    if (rec.count >= AUTH_LIMIT) {
+      res.status(429).json({ error: 'Хэт олон оролдлого — 15 минутын дараа дахин оролдоно уу' });
+      return;
+    }
+    rec.count += 1;
+  } else {
+    authAttempts.set(ip, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+  }
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });

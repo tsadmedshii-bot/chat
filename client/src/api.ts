@@ -159,6 +159,10 @@ export async function editComment(commentId: number, content: string): Promise<P
   return unwrapOne(data);
 }
 
+export async function deleteComment(commentId: number): Promise<void> {
+  await api<void>(`/api/comments/${commentId}`, { method: 'DELETE' });
+}
+
 export async function deletePost(postId: number): Promise<void> {
   await api<void>(`/api/posts/${postId}`, { method: 'DELETE' });
 }

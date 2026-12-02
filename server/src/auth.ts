@@ -2,7 +2,7 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from './db';
 import { sessions, users } from './schema';
 import type { Role } from '../../shared/src/types';
@@ -211,28 +211,44 @@ export async function registerUser(
       'Нэвтрэх нэр 3–30 тэмдэгт байх ба зөвхөн үсэг, тоо, цэг, доогуур зураас, зураас агуулна',
     );
   }
-  if (!password || password.length < 4) {
-    throw new HttpError(400, 'Нууц үг хамгийн багадаа 4 тэмдэгт байх ёстой');
+  if (!password || password.length < 8) {
+    throw new HttpError(400, 'Нууц үг хамгийн багадаа 8 тэмдэгт байх ёстой');
   }
-
-  const existing = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.username, cleanUsername))
-    .limit(1);
-  if (existing.length > 0) {
-    throw new HttpError(409, 'Энэ нэвтрэх нэр аль хэдийн бүртгэгдсэн байна');
-  }
-
-  const all = await db.select({ id: users.id }).from(users).limit(1);
-  const role: Role = all.length === 0 ? 'admin' : 'member';
 
   const passwordHash = await hashPassword(password);
   const now = new Date();
-  const inserted = await db
-    .insert(users)
-    .values({ name: cleanName, username: cleanUsername, passwordHash, role, lastSeenAt: now })
-    .returning({ id: users.id, name: users.name, username: users.username, role: users.role, banned: users.banned, bannedUntil: users.bannedUntil, canBan: users.canBan, canStyle: users.canStyle, agreementMiniAt: users.agreementMiniAt, agreementAdminAt: users.agreementAdminAt, avatar: users.avatar, textColor: users.textColor, textFont: users.textFont, isAngel: users.isAngel, lastSeenAt: users.lastSeenAt, createdAt: users.createdAt });
-  const row = inserted[0];
-  return { ...row, role: row.role as Role };
+  // Анхны бүртгэлийн race: хоёр хүн зэрэг бүртгүүлэхэд хоёул хоосон
+  // хүснэгт харж, хоёул 'admin' болохоос сэргийлж бүртгэлийг бүхэлд нь
+  // advisory lock + гүйлгээнд хийнэ. Нөөц хамгаалалт нь DB түвшний
+  // хэсэгчилсэн unique index (0010) — давхардсан тохиолдолд 409 буцаана.
+  try {
+    const inserted = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(20261202)`);
+      const existing = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.username, cleanUsername))
+        .limit(1);
+      if (existing.length > 0) {
+        throw new HttpError(409, 'Энэ нэвтрэх нэр аль хэдийн бүртгэгдсэн байна');
+      }
+      const all = await tx.select({ id: users.id }).from(users).limit(1);
+      const role: Role = all.length === 0 ? 'admin' : 'member';
+      const rows = await tx
+        .insert(users)
+        .values({ name: cleanName, username: cleanUsername, passwordHash, role, lastSeenAt: now })
+        .returning({ id: users.id, name: users.name, username: users.username, role: users.role, banned: users.banned, bannedUntil: users.bannedUntil, canBan: users.canBan, canStyle: users.canStyle, agreementMiniAt: users.agreementMiniAt, agreementAdminAt: users.agreementAdminAt, avatar: users.avatar, textColor: users.textColor, textFont: users.textFont, isAngel: users.isAngel, lastSeenAt: users.lastSeenAt, createdAt: users.createdAt });
+      return rows[0];
+    });
+    return { ...inserted, role: inserted.role as Role };
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    // Олон instance зэрэг ажиллаж, unique index зөрчигдсөн бол давхардсан
+    // бүртгэл гэж үзэж 409 буцаана (500 биш).
+    const code = (err as { code?: unknown })?.code;
+    if (code === '23505') {
+      throw new HttpError(409, 'Энэ нэвтрэх нэр аль хэдийн бүртгэгдсэн байна');
+    }
+    throw err;
+  }
 }

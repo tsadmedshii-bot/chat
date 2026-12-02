@@ -94,11 +94,24 @@ function requireAuthor(user: AuthUser, authorId: number): void {
   }
 }
 
-/** Урвалын зорилт байгаа эсэхийг шалгана — байхгүй бол 404. */
-async function requireReactionTarget(type: ReactionTargetType, id: number): Promise<void> {
+/** Урвалын зорилт байгаа эсэхийг шалгана — байхгүй бол 404.
+    DM-д урвал үлдээхэд зөвхөн тухайн DM-ийн оролцогч (илгээгч эсвэл
+    хүлээн авагч) байх ёстой — бусдын нууц DM-д урвал үлдээж, ID-г тааж
+    оршин буйг нь тогтоохоос сэргийлнэ (2026-12-02 засвар). */
+async function requireReactionTarget(type: ReactionTargetType, id: number, userId: number): Promise<void> {
   const table = type === 'message' ? messages : type === 'dm' ? directMessages : postComments;
   const rows = await db.select({ id: table.id }).from(table).where(eq(table.id, id)).limit(1);
   if (!rows[0]) throw new HttpError(404, 'Бичлэг олдсонгүй');
+  if (type === 'dm') {
+    const dm = await db
+      .select({ senderId: directMessages.senderId, recipientId: directMessages.recipientId })
+      .from(directMessages)
+      .where(eq(directMessages.id, id))
+      .limit(1);
+    if (!dm[0] || (dm[0].senderId !== userId && dm[0].recipientId !== userId)) {
+      throw new HttpError(404, 'Бичлэг олдсонгүй');
+    }
+  }
 }
 
 /** Өөрийнх нь, эсвэл админ/жижиг админ бол бусдынхыг устгаж болно.
@@ -164,10 +177,11 @@ router.post(
   '/auth/login',
   ah(async (req, res) => {
     const { username, password } = req.body ?? {};
+    const cleanUsername = String(username ?? '').trim();
     const rows = await db
       .select()
       .from(users)
-      .where(eq(users.username, String(username ?? '')))
+      .where(eq(users.username, cleanUsername))
       .limit(1);
     const row = rows[0];
     const ok = row ? await verifyPassword(String(password ?? ''), row.passwordHash) : false;
@@ -229,9 +243,6 @@ function validateAvatar(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new HttpError(400, 'Зураг сонгоно уу');
   }
-  if (value.length > MAX_AVATAR_LENGTH) {
-    throw new HttpError(400, 'Зураг хэт том байна — 500 KB-аас бага зураг сонгоно уу');
-  }
   const prefix = AVATAR_PREFIXES.find((p) => value.startsWith(p));
   if (!prefix) {
     throw new HttpError(400, 'Зөвхөн JPEG, PNG эсвэл WebP зураг оруулж болно');
@@ -239,6 +250,10 @@ function validateAvatar(value: unknown): string {
   const payload = value.slice(prefix.length);
   if (!/^[A-Za-z0-9+/=]+$/.test(payload)) {
     throw new HttpError(400, 'Зургийн мэдээлэл буруу байна');
+  }
+  // Бодит байтын хэмжээ (base64 мөрний урт биш — 4/3 томролттой).
+  if (Buffer.from(payload, 'base64').length > MAX_AVATAR_LENGTH) {
+    throw new HttpError(400, 'Зураг хэт том байна — 500 KB-аас бага зураг сонгоно уу');
   }
   return value;
 }
@@ -296,6 +311,10 @@ router.delete(
       // Бангийн түүхээс энэ хэрэглэгчтэй холбоотой бичлэгүүдийг арилгана —
       // эс бөгөөс хэрэглэгчийн мөр устгахад гадаад түлхүүрийн алдаа гарна.
       await tx.delete(banLogs).where(or(eq(banLogs.userId, u.id), eq(banLogs.bannedById, u.id), eq(banLogs.unbannedById, u.id)));
+      // Урвал (reactions) — user_id дээр ON DELETE CASCADE байхгүй тул
+      // энд устгахгүй бол хэрэглэгчийн мөр устгахад FK алдаа гарч,
+      // профайл устгах бүхэлдээ бүтэлгүйтнэ (2026-12-02 засвар).
+      await tx.delete(reactions).where(eq(reactions.userId, u.id));
       await tx.delete(users).where(eq(users.id, u.id));
     });
     res.status(204).send();
@@ -318,16 +337,62 @@ router.get(
 
 // ---------------------------------------------------------------- пост (нүүр)
 
-/** Постын зураг — data URL (JPEG/PNG/WebP, 1 MB хүртэл). Байхгүй бол null. */
+/** Постын зураг — data URL (JPEG/PNG/WebP, decode хийсэн хэмжээ 1 MB хүртэл,
+    их тал нь 1200px хүртэл). Байхгүй бол null.
+    Өмнө нь зөвхөн мөрний уртыг шалгадаг байсан тул base64-ийн 4/3 томролтоос
+    болж бодит хязгаар ~768 KB болж, хэмжээ огт шалгагддаггүй байсан. */
 const MAX_POST_IMAGE_LENGTH = 1024 * 1024;
+const MAX_POST_IMAGE_SIDE = 1200;
+
+/** PNG/JPEG/WebP header-ээс зургийн хэмжээ (өргөн, өндөр) уншина.
+    Танихгүй/эвдэрсэн header бол null буцаана. */
+function decodeImageDimensions(prefix: string, payload: Buffer): { width: number; height: number } | null {
+  try {
+    if (prefix.startsWith('data:image/png')) {
+      if (payload.length < 24 || payload.readUInt32BE(12) !== 0x49484452) return null; // 'IHDR'
+      return { width: payload.readUInt32BE(16), height: payload.readUInt32BE(20) };
+    }
+    if (prefix.startsWith('data:image/jpeg')) {
+      if (payload.length < 4 || payload[0] !== 0xff || payload[1] !== 0xd8) return null;
+      let off = 2;
+      while (off + 9 < payload.length) {
+        if (payload[off] !== 0xff) return null;
+        const marker = payload[off + 1];
+        const len = payload.readUInt16BE(off + 2);
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: payload.readUInt16BE(off + 5), width: payload.readUInt16BE(off + 7) };
+        }
+        off += 2 + len;
+      }
+      return null;
+    }
+    if (prefix.startsWith('data:image/webp')) {
+      if (payload.length < 12 || payload.toString('ascii', 0, 4) !== 'RIFF' || payload.toString('ascii', 8, 12) !== 'WEBP') return null;
+      const chunk = payload.toString('ascii', 12, 16);
+      if (chunk === 'VP8X' && payload.length >= 30) {
+        return { width: 1 + (payload[24] | (payload[25] << 8) | (payload[26] << 16)), height: 1 + (payload[27] | (payload[28] << 8) | (payload[29] << 16)) };
+      }
+      if (chunk === 'VP8 ' && payload.length >= 30) {
+        const w = payload.readUInt16LE(26) & 0x3fff;
+        const h = payload.readUInt16LE(28) & 0x3fff;
+        return w > 0 && h > 0 ? { width: w, height: h } : null;
+      }
+      if (chunk === 'VP8L' && payload.length >= 25) {
+        const v = payload.readUInt32LE(21);
+        return { width: 1 + (v & 0x3fff), height: 1 + ((v >> 14) & 0x3fff) };
+      }
+      return null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function validatePostImage(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') {
     throw new HttpError(400, 'Зураг буруу байна');
-  }
-  if (value.length > MAX_POST_IMAGE_LENGTH) {
-    throw new HttpError(400, 'Зураг хэт том байна — 1 MB-аас бага зураг сонгоно уу');
   }
   const prefix = AVATAR_PREFIXES.find((p) => value.startsWith(p));
   if (!prefix) {
@@ -336,6 +401,18 @@ function validatePostImage(value: unknown): string | null {
   const payload = value.slice(prefix.length);
   if (!/^[A-Za-z0-9+/=]+$/.test(payload)) {
     throw new HttpError(400, 'Зургийн мэдээлэл буруу байна');
+  }
+  // Бодит байтын хэмжээ (base64 мөрний урт биш — 4/3 томролттой).
+  const bytes = Buffer.from(payload, 'base64');
+  if (bytes.length > MAX_POST_IMAGE_LENGTH) {
+    throw new HttpError(400, 'Зураг хэт том байна — 1 MB-аас бага зураг сонгоно уу');
+  }
+  const dims = decodeImageDimensions(prefix, bytes);
+  if (!dims) {
+    throw new HttpError(400, 'Зургийн хэмжээ уншиж чадсангүй — өөр зураг сонгоно уу');
+  }
+  if (dims.width > MAX_POST_IMAGE_SIDE || dims.height > MAX_POST_IMAGE_SIDE) {
+    throw new HttpError(400, 'Зураг 1200px-аас их байх ёсгүй — утсаараа жижигрүүлж оруулна уу');
   }
   return value;
 }
@@ -444,7 +521,9 @@ router.post(
       await db.delete(postLikes).where(eq(postLikes.id, existing[0].id));
       liked = false;
     } else {
-      await db.insert(postLikes).values({ postId: id, userId: u.id });
+      // Зэрэг хоёр хүсэлт давхардаж insert хийхэд unique алдаа (500)
+      // өгдөг байсан — onConflictDoNothing-оор чимээгүй өнгөрнө.
+      await db.insert(postLikes).values({ postId: id, userId: u.id }).onConflictDoNothing();
       liked = true;
     }
     const countRows = await db.select().from(postLikes).where(eq(postLikes.postId, id));
@@ -537,6 +616,28 @@ router.patch(
   }),
 );
 
+// Сэтгэгдэл устгах — зохиогч, том админ, эсвэл гэрээ нь бүрэн жижиг админ.
+// Өмнө нь DELETE endpoint огт байгаагүй тул муу сэтгэгдлийг зөвхөн
+// бүхэл бүтэн постыг устгаж арилгах боломжтой байсан (2026-12-02 засвар).
+router.delete(
+  '/comments/:id',
+  requireAuth,
+  ah(async (req, res) => {
+    const u = req.user as AuthUser;
+    const id = parseId(req, 'Сэтгэгдэл олдсонгүй');
+    const rows = await db.select().from(postComments).where(eq(postComments.id, id)).limit(1);
+    if (!rows[0]) throw new HttpError(404, 'Сэтгэгдэл олдсонгүй');
+    if (!canDelete(u, rows[0].authorId)) {
+      throw new HttpError(403, 'Энэ сэтгэгдлийг зөвхөн зохиогч, том админ эсвэл жижиг админ устгаж болно');
+    }
+    await db.delete(postComments).where(eq(postComments.id, id));
+    await db
+      .delete(reactions)
+      .where(and(eq(reactions.targetType, 'comment'), eq(reactions.targetId, id)));
+    res.status(204).send();
+  }),
+);
+
 // Пост засах — зөвхөн зохиогч (1–2000 тэмдэгт).
 router.patch(
   '/posts/:id',
@@ -544,10 +645,14 @@ router.patch(
   ah(async (req, res) => {
     const u = req.user as AuthUser;
     const id = parseId(req);
-    const content = validateContent(req.body, 2000, 'Пост 1–2000 тэмдэгт байх ёстой');
     const rows = await db.select().from(posts).where(eq(posts.id, id)).limit(1);
     if (!rows[0]) throw new HttpError(404, 'Пост олдсонгүй');
     requireAuthor(u, rows[0].authorId);
+    // Зурагтай постыг хоосон тексттэй болгож засч болно (үүсгэхдээ зураг +
+    // хоосон текст зөвшөөрдөгтэй адил); зураггүй постод текст шаардлагатай.
+    const content = String(req.body?.content ?? '').trim();
+    if (content.length > 2000) throw new HttpError(400, 'Пост 1–2000 тэмдэгт байх ёстой');
+    if (content.length < 1 && !rows[0].image) throw new HttpError(400, 'Пост 1–2000 тэмдэгт байх ёстой');
     await db.update(posts).set({ content, editedAt: new Date() }).where(eq(posts.id, id));
     const all = await listPosts(u.id);
     const post = all.find((p) => p.id === id);
@@ -580,8 +685,12 @@ async function listMessages(meId: number): Promise<{ messages: ChatMessage[]; ty
     .select()
     .from(messages)
     .where(eq(messages.room, 'public'))
-    .orderBy(asc(messages.createdAt))
+    // Сүүлийн 200 мессеж: desc-ээр авч, харуулахаасаа өмнө эргүүлнэ.
+    // Эртний 200-г авдаг байсан бол 200-аас дээш мессежтэй үед шинэ
+    // мессежүүд харагдахгүй болдог байсан (2026-12-02 засвар).
+    .orderBy(desc(messages.createdAt))
     .limit(200);
+  rows.reverse();
   const userRows = await db.select().from(users);
   const userById = new Map(userRows.map((u) => [u.id, publicUser(u)]));
   const reactionRows = await loadAllReactions();
@@ -898,7 +1007,7 @@ router.post(
     if (!(REACTION_EMOJIS as readonly string[]).includes(emoji)) {
       throw new HttpError(400, 'Эможи буруу байна');
     }
-    await requireReactionTarget(targetType, targetId);
+    await requireReactionTarget(targetType, targetId, u.id);
     const existing = await db
       .select()
       .from(reactions)
@@ -917,7 +1026,9 @@ router.post(
         await db.update(reactions).set({ emoji }).where(eq(reactions.id, existing[0].id));
       }
     } else {
-      await db.insert(reactions).values({ userId: u.id, targetType, targetId, emoji });
+      // Зэрэг хоёр хүсэлт давхардаж insert хийхэд unique алдаа (500)
+      // өгдөг байсан — onConflictDoNothing-оор чимээгүй өнгөрнө.
+      await db.insert(reactions).values({ userId: u.id, targetType, targetId, emoji }).onConflictDoNothing();
     }
     const all = await loadAllReactions();
     res.json({ reactions: reactionCounts(all, targetType, targetId, u.id) });
@@ -1008,8 +1119,12 @@ router.get(
           and(eq(directMessages.senderId, partnerId), eq(directMessages.recipientId, u.id)),
         ),
       )
-      .orderBy(asc(directMessages.createdAt))
+      // Сүүлийн 200 мессеж: desc-ээр авч, харуулахаасаа өмнө эргүүлнэ.
+      // DM одоо хугацаагүй хадгалагддаг тул түүх 200-аас хэтэрч, эртний
+      // 200-г авдаг байсан бол шинэ мессежүүд алга болдог байсан.
+      .orderBy(desc(directMessages.createdAt))
       .limit(200);
+    rows.reverse();
     // Уншсан гэж тэмдэглэнэ.
     const now = new Date();
     await db
@@ -1102,8 +1217,11 @@ router.delete(
     const id = parseId(req, 'Мессеж олдсонгүй');
     const rows = await db.select().from(directMessages).where(eq(directMessages.id, id)).limit(1);
     if (!rows[0]) throw new HttpError(404, 'Мессеж олдсонгүй');
-    if (!canDelete(u, rows[0].senderId)) {
-      throw new HttpError(403, 'Энэ мессежийг зөвхөн зохиогч, том админ эсвэл жижиг админ устгаж болно');
+    // DM-г зөвхөн оролцогчид (илгээгч/хүлээн авагч) болон том админ устгана.
+    // Гэрээ нь бүрэн жижиг админ ч оролцогч биш DM-г уншихгүйгээр устгаж
+    // болохгүй (2026-12-02 засвар — least privilege).
+    if (u.id !== rows[0].senderId && u.id !== rows[0].recipientId && u.role !== 'admin') {
+      throw new HttpError(403, 'Энэ мессежийг зөвхөн оролцогчид болон том админ устгаж болно');
     }
     await db.delete(directMessages).where(eq(directMessages.id, id));
     await db
@@ -1132,10 +1250,10 @@ async function setModerator(id: number, role: 'moderator' | 'member'): Promise<U
   // Жижиг админ эрхийг хураахад бандах эрх болон өнгө/фонт сонгох эрх нь
   // ч хамт арилна. Ёс зүйн гэрээ ч арилна — дахин жижиг админ болбол
   // гэрээнд дахин гарын үсэг зурах ёстой (гэрээ нь нэг удаагийн эрх
-  // олголт бүрд хамаарна).
+  // олголт бүрд хамаарна). Хураасан эрхийн тэмдэг ч мөн арилна.
   const updated = await db
     .update(users)
-    .set({ role, canBan: role === 'member' ? false : rows[0].canBan, canStyle: role === 'member' ? false : rows[0].canStyle, agreementMiniAt: role === 'member' ? null : rows[0].agreementMiniAt, agreementAdminAt: role === 'member' ? null : rows[0].agreementAdminAt })
+    .set({ role, canBan: role === 'member' ? false : rows[0].canBan, canStyle: role === 'member' ? false : rows[0].canStyle, canBanRevoked: role === 'member' ? false : rows[0].canBanRevoked, canStyleRevoked: role === 'member' ? false : rows[0].canStyleRevoked, agreementMiniAt: role === 'member' ? null : rows[0].agreementMiniAt, agreementAdminAt: role === 'member' ? null : rows[0].agreementAdminAt })
     .where(eq(users.id, id))
     .returning();
   return publicUser(updated[0]);
@@ -1200,7 +1318,13 @@ const BAN_DURATIONS = [5, 15, 30, 1440];
 /** Биеийн durationMinutes талбарыг шалгана — буруу утга бол 400. null = Байнга. */
 function parseBanDuration(body: unknown): number | null {
   const value = (body as { durationMinutes?: unknown } | null | undefined)?.durationMinutes;
-  if (value === undefined || value === null) return null;
+  // Хугацаа огт өгөөгүй бол байнга бандах (аюултай default) гэхийн оронд
+  // 400 буцаана — байнга бандахыг хүсвэл durationMinutes: null гэж
+  // тодорхой илгээнэ (клиент үргэлж тодорхой утга илгээдэг).
+  if (value === undefined) {
+    throw new HttpError(400, 'Бангийн хугацаа сонгоно уу (5, 15, 30 минут, 24 цаг эсвэл байнга)');
+  }
+  if (value === null) return null;
   const n = Number(value);
   if (!BAN_DURATIONS.includes(n)) {
     throw new HttpError(400, 'Бангийн хугацаа буруу байна — 5, 15, 30 минут эсвэл 24 цаг сонгоно уу');
@@ -1328,7 +1452,7 @@ async function setBanPermission(id: number, canBan: boolean): Promise<User> {
   if (rows[0].role !== 'moderator') {
     throw new HttpError(400, 'Бандаж болох эрх зөвхөн жижиг админд олгоно');
   }
-  const updated = await db.update(users).set({ canBan }).where(eq(users.id, id)).returning();
+  const updated = await db.update(users).set({ canBan, canBanRevoked: !canBan }).where(eq(users.id, id)).returning();
   return publicUser(updated[0]);
 }
 
@@ -1352,7 +1476,7 @@ async function setStylePermission(id: number, canStyle: boolean): Promise<User> 
   if (rows[0].role !== 'moderator') {
     throw new HttpError(400, 'Өнгө/фонт сонгох эрх зөвхөн жижиг админд олгоно');
   }
-  const updated = await db.update(users).set({ canStyle }).where(eq(users.id, id)).returning();
+  const updated = await db.update(users).set({ canStyle, canStyleRevoked: !canStyle }).where(eq(users.id, id)).returning();
   return publicUser(updated[0]);
 }
 
@@ -1399,8 +1523,10 @@ router.post('/admin/users/:id/revoke-angel', requireAuth, requireAdmin, ah(async
 
 /** Гэрээний нэг талын check-ийг бүртгэнэ. Аль хэдийн зөвшөөрсөн бол
     юу ч өөрчлөхгүй (idempotent). Хоёр дахь check орох мөчид л
-    canBan + canStyle хоёрыг автоматаар true болгоно — дараа нь эрх
-    хураагдсан бол дахин зөвшөөрөхөд сэргэхгүй (хураалт хэвээрээ). */
+    canBan + canStyle хоёрыг автоматаар true болгоно — гэхдээ ТОМ АДМИН
+    ХУРААСАН эрхийг алгасна: хоёр check-ийн дундуур хураасан эрх нь
+    хоёр дахь check-д сэргэхгүй (2026-12-02 засвар). Хураалтын дараа
+    эрх дахин олгогдсон бол (revoked тэмдэг арилсан) сэргэнэ. */
 async function recordAgreementCheck(id: number, side: 'mini' | 'admin'): Promise<User> {
   const updated = await db.transaction(async (tx) => {
     const rows = await tx.select().from(users).where(eq(users.id, id)).limit(1);
@@ -1416,11 +1542,12 @@ async function recordAgreementCheck(id: number, side: 'mini' | 'admin'): Promise
     const now = new Date();
     const set = side === 'mini' ? { agreementMiniAt: now } : { agreementAdminAt: now };
     const after = await tx.update(users).set(set).where(eq(users.id, id)).returning();
-    // Хоёр дахь check — гэрээ бүрэн боллоо, бүх эрх автоматаар идэвхжинэ.
+    // Хоёр дахь check — гэрээ бүрэн боллоо, эрх автоматаар идэвхжинэ
+    // (хураагдсан эрхийг эс тооцон).
     if (otherAt !== null) {
       const activated = await tx
         .update(users)
-        .set({ canBan: true, canStyle: true })
+        .set({ canBan: !row.canBanRevoked, canStyle: !row.canStyleRevoked })
         .where(eq(users.id, id))
         .returning();
       return activated[0];
@@ -1537,6 +1664,9 @@ router.delete('/admin/users/:id', requireAuth, requireAdmin, ah(async (req, res)
     await tx.delete(dmReads).where(or(eq(dmReads.userId, id), eq(dmReads.partnerId, id)));
     await tx.delete(roomAccess).where(eq(roomAccess.userId, id));
     await tx.delete(banLogs).where(or(eq(banLogs.userId, id), eq(banLogs.bannedById, id), eq(banLogs.unbannedById, id)));
+    // Урвал (reactions) — user_id дээр ON DELETE CASCADE байхгүй тул
+    // энд устгахгүй бол FK алдаа гарна (DELETE /me-тэй адил).
+    await tx.delete(reactions).where(eq(reactions.userId, id));
     await tx.delete(users).where(eq(users.id, id));
   });
   res.status(204).send();

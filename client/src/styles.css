@@ -21,15 +21,28 @@
 body {
   margin: 0;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  /* Монгол үндэсний background (шөнийн тал + гэрэлтэй гэр) — бүх хуудсанд
-     тогтмол (fixed), cover, center. Дээр нь бараан давхарга (0.62) — цайвар
-     бичиг уншигдахын тулд. Картууд өөрсдийн background-тай (--card). */
-  background:
-    linear-gradient(rgba(13, 15, 20, 0.62), rgba(13, 15, 20, 0.62)),
-    url('/mongol-background.jpg') center / cover fixed no-repeat,
-    var(--bg);
+  /* Background зураг нь .bg-layer fixed давхаргад байгаа (iOS Safari-д
+     background-attachment:fixed scroll мэт харагддаг тул) — энд зөвхөн
+     нөөц өнгө. */
+  background: var(--bg);
   color: var(--text);
   min-height: 100vh;
+}
+
+/* Монгол үндэсний background (шөнийн тал + гэрэлтэй гэр) — бүх хуудсанд
+   тогтмол (fixed) давхарга. Дээр нь бараан давхарга (0.62) — цайвар
+   бичиг уншигдахын тулд. Картууд өөрсдийн background-тай (--card).
+   iOS Safari-д background-attachment:fixed ажиллахгүй тул тусдаа
+   fixed элемент (index.html .bg-layer); 4D оч (body::before/::after,
+   z-index -1) нь энэ давхаргын дээр, контент (текст, карт)-ын доор. */
+.bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(13, 15, 20, 0.62), rgba(13, 15, 20, 0.62)),
+    url('/mongol-background.jpg') center / cover no-repeat;
 }
 
 a {

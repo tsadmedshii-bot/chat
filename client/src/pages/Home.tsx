@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Post, PostComment, User } from '../../../shared/src/types';
-import { ApiError, addComment, createPost, deletePost, editComment, editPost, listPosts, toggleLike, toggleReaction } from '../api';
+import { ApiError, addComment, createPost, deleteComment, deletePost, editComment, editPost, listPosts, toggleLike, toggleReaction } from '../api';
 import AgreementModal from '../components/AgreementModal';
 import EmojiPicker from '../components/EmojiPicker';
 import { EditedMark, ReactionBar, ReplyQuoteView } from '../components/MessageParts';
@@ -80,6 +80,11 @@ export default function Home({
 
   const canDelete = (post: Post): boolean =>
     post.author.id === user.id ||
+    user.role === 'admin' ||
+    (user.role === 'moderator' && user.agreementActive);
+
+  const canDeleteComment = (c: PostComment): boolean =>
+    c.author.id === user.id ||
     user.role === 'admin' ||
     (user.role === 'moderator' && user.agreementActive);
 
@@ -206,6 +211,18 @@ export default function Home({
       setPosts((prev) => prev.filter((p) => p.id !== post.id));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Пост устгахад алдаа гарлаа.');
+    }
+  }
+
+  async function onDeleteComment(postId: number, comment: PostComment): Promise<void> {
+    if (!window.confirm('Энэ сэтгэгдлийг устгах уу?')) return;
+    try {
+      await deleteComment(comment.id);
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, comments: p.comments.filter((c) => c.id !== comment.id) } : p)),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Сэтгэгдэл устгахад алдаа гарлаа.');
     }
   }
 
@@ -394,6 +411,11 @@ export default function Home({
                     {c.author.id === user.id && editingCommentId !== c.id && (
                       <button type="button" className="btn-ghost small" onClick={() => startEditComment(c)} title="Засах">
                         ✏️ Засах
+                      </button>
+                    )}
+                    {canDeleteComment(c) && (
+                      <button type="button" className="btn-ghost small" onClick={() => void onDeleteComment(post.id, c)} title="Устгах">
+                        🗑️ Устгах
                       </button>
                     )}
                   </div>

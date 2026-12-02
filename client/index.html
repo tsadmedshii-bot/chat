@@ -33,6 +33,10 @@
     />
   </head>
   <body>
+    <!-- Монгол background давхарга — iOS Safari-д background-attachment:fixed
+         scroll мэт харагддаг тул зургийг тусдаа fixed элементээр тавина
+         (styles.css .bg-layer; 4D оч нь z-index -1, энэ давхарга -2). -->
+    <div class="bg-layer" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

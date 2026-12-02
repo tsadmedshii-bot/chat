@@ -38,7 +38,8 @@ export default function Rooms({ user, onViewProfile }: { user: User; onViewProfi
       setTyping(data.typing);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Мессеж ачааллахад алдаа гарлаа.');
-      setMessages([]);
+      // Сүлжээний түр алдаанд хуучин мессежүүдийг дэлгэцээс арилгахгүй —
+      // дараагийн poll хүртэл хадгална (2026-12-02 засвар).
       setTyping([]);
     }
   }, []);
