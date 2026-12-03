@@ -3,6 +3,21 @@
 
 export type Role = 'admin' | 'moderator' | 'member';
 
+/** Хүйс — DB-д 'male' | 'female', NULL = сонгоогүй. */
+export type Gender = 'male' | 'female';
+
+/** Хүйсийн Монгол харагдах текст — профайл дээр л хэрэглэнэ. */
+export function genderLabel(gender: Gender | null | undefined): string | null {
+  if (gender === 'male') return 'Эрэгтэй';
+  if (gender === 'female') return 'Эмэгтэй';
+  return null;
+}
+
+/** Насны Монгол харагдах текст (жишээ нь «35 нас») — профайл дээр л хэрэглэнэ. */
+export function ageLabel(age: number | null | undefined): string | null {
+  return typeof age === 'number' ? `${age} нас` : null;
+}
+
 export interface User {
   id: number;
   name: string;
@@ -33,6 +48,13 @@ export interface User {
   avatar: string | null;
   /** Бичлэгийн өнгө ('#RRGGBB') — зөвхөн том админ онооно, байхгүй бол null. */
   textColor: string | null;
+  /** Нас (1–120) — ЗӨВХӨН ганц хэрэглэгчийн хариултанд (/api/me,
+      /api/users/:id, бүртгэлийн хариулт) дамждаг. Жагсаалт (гишүүд,
+      DM жагсаалт, өрөөний/хувь чатын мессеж, пост, сэтгэгдэл) болон
+      нэрний хажууд хэзээ ч харагдахгүй. Байхгүй (бөглөөгүй) бол null. */
+  age?: number | null;
+  /** Хүйс — дээрхтэй адил, зөвхөн профайл дээр. Байхгүй бол null. */
+  gender?: Gender | null;
   /** Сүүлд идэвхтэй байсан цаг (ISO) — хэзээ ч идэвхжээгүй бол null. */
   lastSeenAt: string | null;
   /** Сүүлийн 90 секундэд идэвхтэй байсан эсэх. */
