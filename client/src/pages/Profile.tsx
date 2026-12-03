@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { User } from '../../../shared/src/types';
-import { STYLE_FONTS } from '../../../shared/src/types';
-import { ApiError, deleteMyAccount, getUserProfile, logout, me, removeAvatar, setMyStyle, uploadAvatar } from '../api';
+import type { Gender, User } from '../../../shared/src/types';
+import { STYLE_FONTS, ageLabel, genderLabel } from '../../../shared/src/types';
+import { ApiError, deleteMyAccount, getUserProfile, logout, me, removeAvatar, setMyStyle, updateMyProfile, uploadAvatar } from '../api';
 import AgreementModal from '../components/AgreementModal';
 import InstallApp from '../components/InstallApp';
 import { Avatar, AngelBadge, RoleBadge } from '../components/UserBadge';
@@ -71,6 +71,10 @@ export default function Profile({ user, onUserChange, onAccountDeleted }: { user
   const [myFont, setMyFont] = useState<string | null>(user.textFont);
   const [customColor, setCustomColor] = useState(user.textColor ?? '#D4AF37');
   const [savingStyle, setSavingStyle] = useState(false);
+  // Өөрийн нас, хүйс — зөвхөн профайл дээр харагдана.
+  const [myAge, setMyAge] = useState(user.age != null ? String(user.age) : '');
+  const [myGender, setMyGender] = useState<'' | Gender>(user.gender ?? '');
+  const [savingProfile, setSavingProfile] = useState(false);
   // Ёс зүйн гэрээний цонх.
   const [showAgreement, setShowAgreement] = useState(false);
 
@@ -87,12 +91,16 @@ export default function Profile({ user, onUserChange, onAccountDeleted }: { user
           fresh.textColor !== user.textColor ||
           fresh.textFont !== user.textFont ||
           fresh.agreementMiniAt !== user.agreementMiniAt ||
-          fresh.agreementAdminAt !== user.agreementAdminAt
+          fresh.agreementAdminAt !== user.agreementAdminAt ||
+          fresh.age !== user.age ||
+          fresh.gender !== user.gender
         ) {
           onUserChange(fresh);
           setMyColor(fresh.textColor);
           setMyFont(fresh.textFont);
           setCustomColor(fresh.textColor ?? '#D4AF37');
+          setMyAge(fresh.age != null ? String(fresh.age) : '');
+          setMyGender(fresh.gender ?? '');
         }
       })
       .catch(() => {
@@ -185,6 +193,34 @@ export default function Profile({ user, onUserChange, onAccountDeleted }: { user
     }
   }
 
+  /** Өөрийн нас, хүйсийг хадгална — хоосон орхивол тухайн талбар арилна. */
+  async function saveProfile(): Promise<void> {
+    setError('');
+    setNotice('');
+    const trimmed = myAge.trim();
+    let age: number | null = null;
+    if (trimmed !== '') {
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n < 1 || n > 120) {
+        setError('Нас 1–120 хооронд бүхэл тоо байх ёстой');
+        return;
+      }
+      age = n;
+    }
+    setSavingProfile(true);
+    try {
+      const updated = await updateMyProfile(age, myGender === '' ? null : myGender);
+      onUserChange(updated);
+      setMyAge(updated.age != null ? String(updated.age) : '');
+      setMyGender(updated.gender ?? '');
+      setNotice('Нас, хүйс хадгалагдлаа. ✅');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Хадгалахад алдаа гарлаа.');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
   async function onDeleteAccount(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setDeleteError('');
@@ -223,6 +259,44 @@ export default function Profile({ user, onUserChange, onAccountDeleted }: { user
             <strong>{user.online ? '🟢 Онлайн' : '⚪ Офлайн'}</strong>
             <span>Төлөв</span>
           </div>
+        </div>
+
+        <div className="style-section">
+          <h3>👤 Миний нас, хүйс</h3>
+          <p className="muted small">
+            Одоо:{' '}
+            {[ageLabel(user.age), genderLabel(user.gender)].filter(Boolean).join(' · ') ||
+              'оруулаагүй байна'}
+            {' — '}
+            зөвхөн таны профайл дээр харагдана, чат, пост, гишүүдийн жагсаалтад хэзээ ч гарахгүй.
+          </p>
+          <div className="profile-fields">
+            <label>
+              Нас
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={120}
+                value={myAge}
+                onChange={(e) => setMyAge(e.target.value)}
+                placeholder="жишээ: 35"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              Хүйс
+              <select value={myGender} onChange={(e) => setMyGender(e.target.value as '' | Gender)}>
+                <option value="">Сонгохгүй</option>
+                <option value="male">Эрэгтэй</option>
+                <option value="female">Эмэгтэй</option>
+              </select>
+            </label>
+          </div>
+          <button type="button" className="btn-primary small" disabled={savingProfile} onClick={() => void saveProfile()}>
+            {savingProfile ? 'Хадгалж байна…' : 'Хадгалах'}
+          </button>
+          <p className="muted small">Хоосон орхиж хадгалбал тухайн талбар арилна.</p>
         </div>
 
         {error && <p className="error">{error}</p>}
