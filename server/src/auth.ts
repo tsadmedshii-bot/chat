@@ -5,7 +5,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { eq, sql } from 'drizzle-orm';
 import { db } from './db';
 import { sessions, users } from './schema';
-import type { Role } from '../../shared/src/types';
+import type { Gender, Role } from '../../shared/src/types';
 
 /** Ёс зүйн гэрээ бүрэн баталгаажсан эсэх — жижиг админ + том админ
     хоёул зөвшөөрсөн үед true. Хоёр дахь check орох мөчид жижиг админы
@@ -76,6 +76,10 @@ export interface AuthUser {
   textFont: string | null;
   /** Тэнгэр элчийн тэмдэг — зөвхөн гоёлын тэмдэг, эрх дагалдахгүй. */
   isAngel: boolean;
+  /** Нас (1–120) — зөвхөн профайл дээр харагдана, байхгүй бол null. */
+  age: number | null;
+  /** Хүйс ('male' | 'female') — зөвхөн профайл дээр харагдана, байхгүй бол null. */
+  gender: Gender | null;
   lastSeenAt: Date | null;
   createdAt: Date;
 }
@@ -129,6 +133,8 @@ async function loadUserByToken(token: string): Promise<AuthUser | null> {
       textColor: users.textColor,
       textFont: users.textFont,
       isAngel: users.isAngel,
+      age: users.age,
+      gender: users.gender,
       lastSeenAt: users.lastSeenAt,
       createdAt: users.createdAt,
     })
@@ -138,7 +144,7 @@ async function loadUserByToken(token: string): Promise<AuthUser | null> {
     .limit(1);
   const row = rows[0];
   if (!row) return null;
-  return { ...row, role: row.role as Role };
+  return { ...row, role: row.role as Role, gender: row.gender as Gender | null };
 }
 
 /** Нэвтэрсэн хэрэглэгчийг ачаалж req.user-д хавсаргана. */
@@ -190,6 +196,40 @@ export class HttpError extends Error {
 
 const USERNAME_RE = /^[A-Za-z0-9._-]+$/;
 
+// ---------------------------------------------------------------- нас, хүйс
+// Хоёр талбар хоёул сонголттой — өгөөгүй / хоосон / null бол NULL.
+// Насыг тоо эсвэл тоон мөрөөр хүлээнэ (клиентийн number input нь JSON
+// тоо илгээнэ); бүхэл тоо 1–120 байх ёстой, бусад нь 400.
+// Хүйс нь яг 'male' эсвэл 'female' байх ёстой, бусад нь 400.
+
+/** Нэг насны утгыг шалгаж, бүхэл тоо (1–120) эсвэл null буцаана. */
+export function parseAge(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'boolean') {
+    throw new HttpError(400, 'Нас 1–120 хооронд бүхэл тоо байх ёстой');
+  }
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isInteger(n) || n < 1 || n > 120) {
+    throw new HttpError(400, 'Нас 1–120 хооронд бүхэл тоо байх ёстой');
+  }
+  return n;
+}
+
+/** Нэг хүйсийн утгыг шалгаж, 'male' | 'female' эсвэл null буцаана. */
+export function parseGender(value: unknown): Gender | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (value !== 'male' && value !== 'female') {
+    throw new HttpError(400, 'Хүйс нь Эрэгтэй эсвэл Эмэгтэй байх ёстой');
+  }
+  return value;
+}
+
+/** Биеэс нас, хүйс хоёрыг зэрэг шалгана — бүртгэлд хэрэглэнэ. */
+export function parseAgeGender(body: unknown): { age: number | null; gender: Gender | null } {
+  const b = (body ?? {}) as { age?: unknown; gender?: unknown };
+  return { age: parseAge(b.age), gender: parseGender(b.gender) };
+}
+
 /**
  * Хэрэглэгч бүртгэнэ. Хүснэгтийн АНХНЫ хэрэглэгч 'admin' (том админ),
  * дараагийнх нь 'member' болно. Эрх дээшлүүлэх үйлдэл зөвхөн админд
@@ -199,6 +239,7 @@ export async function registerUser(
   name: string,
   username: string,
   password: string,
+  profile?: { age?: number | null; gender?: Gender | null },
 ): Promise<AuthUser> {
   const cleanName = (name ?? '').trim();
   const cleanUsername = (username ?? '').trim();
@@ -236,11 +277,11 @@ export async function registerUser(
       const role: Role = all.length === 0 ? 'admin' : 'member';
       const rows = await tx
         .insert(users)
-        .values({ name: cleanName, username: cleanUsername, passwordHash, role, lastSeenAt: now })
-        .returning({ id: users.id, name: users.name, username: users.username, role: users.role, banned: users.banned, bannedUntil: users.bannedUntil, canBan: users.canBan, canStyle: users.canStyle, agreementMiniAt: users.agreementMiniAt, agreementAdminAt: users.agreementAdminAt, avatar: users.avatar, textColor: users.textColor, textFont: users.textFont, isAngel: users.isAngel, lastSeenAt: users.lastSeenAt, createdAt: users.createdAt });
+        .values({ name: cleanName, username: cleanUsername, passwordHash, role, lastSeenAt: now, age: profile?.age ?? null, gender: profile?.gender ?? null })
+        .returning({ id: users.id, name: users.name, username: users.username, role: users.role, banned: users.banned, bannedUntil: users.bannedUntil, canBan: users.canBan, canStyle: users.canStyle, agreementMiniAt: users.agreementMiniAt, agreementAdminAt: users.agreementAdminAt, avatar: users.avatar, textColor: users.textColor, textFont: users.textFont, isAngel: users.isAngel, age: users.age, gender: users.gender, lastSeenAt: users.lastSeenAt, createdAt: users.createdAt });
       return rows[0];
     });
-    return { ...inserted, role: inserted.role as Role };
+    return { ...inserted, role: inserted.role as Role, gender: inserted.gender as Gender | null };
   } catch (err) {
     if (err instanceof HttpError) throw err;
     // Олон instance зэрэг ажиллаж, unique index зөрчигдсөн бол давхардсан
