@@ -1,5 +1,5 @@
 // Чат — API клиент (same-origin; Vite dev нь /api-г localhost:3001 рүү proxy хийдэг).
-import type { BanLog, ChatMessage, DirectConversation, DirectMessage, MemberRow, Post, PostComment, ReactionCount, ReactionTargetType, TypingUser, User, UserProfile } from '../../shared/src/types';
+import type { BanLog, ChatMessage, DirectConversation, DirectMessage, Gender, MemberRow, Post, PostComment, ReactionCount, ReactionTargetType, TypingUser, User, UserProfile } from '../../shared/src/types';
 
 const TOKEN_KEY = 'chat_token';
 
@@ -108,8 +108,17 @@ export interface AuthResponse {
   user: User;
 }
 
-export async function register(name: string, username: string, password: string): Promise<User> {
-  const data = await api<AuthResponse>('/api/auth/register', jsonBody({ name, username, password }));
+/** Бүртгүүлэх — нас, хүйс нь сонголттой (өгөөгүй бол null). */
+export async function register(
+  name: string,
+  username: string,
+  password: string,
+  profile?: { age?: number | null; gender?: Gender | null },
+): Promise<User> {
+  const data = await api<AuthResponse>(
+    '/api/auth/register',
+    jsonBody({ name, username, password, age: profile?.age ?? null, gender: profile?.gender ?? null }),
+  );
   saveToken(data.token);
   return data.user;
 }
@@ -356,6 +365,12 @@ export async function uploadAvatar(avatar: string): Promise<User> {
 
 export async function removeAvatar(): Promise<User> {
   const data = await api<User | { user: User }>('/api/me/avatar', { method: 'DELETE' });
+  return unwrapOne(data);
+}
+
+/** Өөрийн нас, хүйсийг шинэчлэх (null = арилгах) — зөвхөн өөрийн профайлд. */
+export async function updateMyProfile(age: number | null, gender: Gender | null): Promise<User> {
+  const data = await api<User | { user: User }>('/api/me/profile', jsonBody({ age, gender }));
   return unwrapOne(data);
 }
 
