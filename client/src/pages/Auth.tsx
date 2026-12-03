@@ -9,6 +9,10 @@ export default function Auth({ onDone }: { onDone: (user: User) => void }) {
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  // Нас, хүйс — бүртгэлд сонголттой (хоосон орхиж болно). Зөвхөн
+  // профайл дээр харагдана, чат/пост/жагсаалтад хэзээ ч гарахгүй.
+  const [age, setAge] = useState('');
+  const [gender, setGender] = useState<'' | 'male' | 'female'>('');
   const [error, setError] = useState('');
   /** Бантай хаягаар нэвтрэх гэсэн үеийн мэдэгдэл (хугацаатай). */
   const [ban, setBan] = useState<{ bannedUntil: string | null } | null>(null);
@@ -22,7 +26,10 @@ export default function Auth({ onDone }: { onDone: (user: User) => void }) {
     try {
       const user =
         mode === 'register'
-          ? await register(name, username, password)
+          ? await register(name, username, password, {
+              age: age.trim() === '' ? null : Number(age),
+              gender: gender === '' ? null : gender,
+            })
           : await login(username, password);
       onDone(user);
     } catch (err) {
@@ -70,6 +77,35 @@ export default function Auth({ onDone }: { onDone: (user: User) => void }) {
             Нууц үг
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Хамгийн багадаа 4 тэмдэгт" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} />
           </label>
+          {mode === 'register' && (
+            <>
+              <label>
+                Нас <span className="muted small">(сонголттой)</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={120}
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  placeholder="жишээ: 35"
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                Хүйс <span className="muted small">(сонголттой)</span>
+                <select value={gender} onChange={(e) => setGender(e.target.value as '' | 'male' | 'female')}>
+                  <option value="">Сонгохгүй</option>
+                  <option value="male">Эрэгтэй</option>
+                  <option value="female">Эмэгтэй</option>
+                </select>
+              </label>
+              <p className="muted small">
+                Нас, хүйс нь зөвхөн таны профайл дээр харагдана — чат, пост, гишүүдийн
+                жагсаалтад хэзээ ч гарахгүй. Дараа нь профайл дээрээ өөрчилж болно.
+              </p>
+            </>
+          )}
           {ban ? (
             <BanNotice bannedUntil={ban.bannedUntil} />
           ) : (
