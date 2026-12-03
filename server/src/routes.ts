@@ -5,8 +5,8 @@ import { and, asc, desc, eq, gt, isNull, ne, or } from 'drizzle-orm';
 import { db } from './db';
 import { directMessages, dmReads, messages, postComments, postLikes, posts, reactions, roomAccess, sessions, typingStates, users, banLogs } from './schema';
 import type { AuthUser } from './auth';
-import { createSession, deleteSession, HttpError, banMessage, isBannedNow, registerUser, requireAdmin, requireAuth, verifyPassword, isAgreementComplete, effectiveCanBan, effectiveCanStyle } from './auth';
-import type { BanLog, ChatMessage, DirectConversation, DirectMessage, MemberRow, MessageKind, Post, PostComment, ReactionCount, ReactionTargetType, ReplyQuote, Role, Room, TypingUser, User } from '../../shared/src/types';
+import { createSession, deleteSession, HttpError, banMessage, isBannedNow, registerUser, requireAdmin, requireAuth, verifyPassword, isAgreementComplete, effectiveCanBan, effectiveCanStyle, parseAge, parseGender, parseAgeGender } from './auth';
+import type { BanLog, ChatMessage, DirectConversation, DirectMessage, Gender, MemberRow, MessageKind, Post, PostComment, ReactionCount, ReactionTargetType, ReplyQuote, Role, Room, TypingUser, User } from '../../shared/src/types';
 import { REACTION_EMOJIS, SYSTEM_NAME, TEXT_FONT_KEYS } from '../../shared/src/types';
 
 export const router = Router();
@@ -23,8 +23,19 @@ function isOnline(lastSeenAt: Date | null): boolean {
   return Date.now() - lastSeenAt.getTime() <= ONLINE_WINDOW_MS;
 }
 
-function publicUser(row: { id: number; name: string; username: string; role: string; banned: boolean; bannedUntil: Date | null; canBan: boolean; canStyle: boolean; agreementMiniAt: Date | null; agreementAdminAt: Date | null; avatar: string | null; textColor: string | null; textFont: string | null; isAngel: boolean; lastSeenAt: Date | null; createdAt: Date }): User {
+/** Жагсаалтад (гишүүд, DM, мессеж, пост, сэтгэгдэл) дамждаг хэрэглэгчийн
+    хэлбэр — нас, хүйс ОРОХГҮЙ. Нас/хүйс нь зөвхөн профайл дээр
+    харагдах ёстой тул ганц хэрэглэгчийн хариултанд л profileUser
+    хэрэглэнэ (доор харна уу). */
+function publicUser(row: { id: number; name: string; username: string; role: string; banned: boolean; bannedUntil: Date | null; canBan: boolean; canStyle: boolean; agreementMiniAt: Date | null; agreementAdminAt: Date | null; avatar: string | null; textColor: string | null; textFont: string | null; isAngel: boolean; age: number | null; gender: string | null; lastSeenAt: Date | null; createdAt: Date }): User {
   return { id: row.id, name: row.name, username: row.username, role: row.role as Role, banned: row.banned, bannedUntil: row.bannedUntil ? toIso(row.bannedUntil) : null, canBan: row.canBan, canStyle: row.canStyle, agreementMiniAt: row.agreementMiniAt ? toIso(row.agreementMiniAt) : null, agreementAdminAt: row.agreementAdminAt ? toIso(row.agreementAdminAt) : null, agreementActive: isAgreementComplete(row.agreementMiniAt, row.agreementAdminAt), avatar: row.avatar ?? null, textColor: row.textColor ?? null, textFont: row.canStyle && isAgreementComplete(row.agreementMiniAt, row.agreementAdminAt) ? (row.textFont ?? null) : null, isAngel: row.isAngel, lastSeenAt: row.lastSeenAt ? toIso(row.lastSeenAt) : null, online: isOnline(row.lastSeenAt), createdAt: toIso(row.createdAt) };
+}
+
+/** Ганц хэрэглэгчийн хариултанд (/api/me, /api/users/:id, бүртгэл,
+    нэвтрэлт, өөрийн профайлын шинэчлэлт) дамждаг хэлбэр — publicUser
+    + нас, хүйс. Жагсаалтын хариултанд ХЭЗЭЭ Ч хэрэглэхгүй. */
+function profileUser(row: { id: number; name: string; username: string; role: string; banned: boolean; bannedUntil: Date | null; canBan: boolean; canStyle: boolean; agreementMiniAt: Date | null; agreementAdminAt: Date | null; avatar: string | null; textColor: string | null; textFont: string | null; isAngel: boolean; age: number | null; gender: string | null; lastSeenAt: Date | null; createdAt: Date }): User {
+  return { ...publicUser(row), age: row.age ?? null, gender: row.gender === 'male' || row.gender === 'female' ? row.gender : null };
 }
 
 /** Устгагдсан хэрэглэгчийн оронд харуулдаг орлуулагч. */
@@ -149,7 +160,9 @@ router.post(
   '/auth/register',
   ah(async (req, res) => {
     const { name, username, password } = req.body ?? {};
-    const user: AuthUser = await registerUser(String(name ?? ''), String(username ?? ''), String(password ?? ''));
+    // Нас, хүйс нь сонголттой — өгөөгүй бол NULL; буруу утга бол 400.
+    const { age, gender } = parseAgeGender(req.body);
+    const user: AuthUser = await registerUser(String(name ?? ''), String(username ?? ''), String(password ?? ''), { age, gender });
     const token = await createSession(user.id);
     // Шинэ гишүүн бүртгүүлэхэд нийтийн чатад угтах мессеж гарна (1 цаг харагдана).
     // Анхны бүртгэл нь эзэн (том админ) өөрөө тул угтах мессеж гаргахгүй.
@@ -167,7 +180,7 @@ router.post(
       }
     }
     res.status(201).json({
-      user: publicUser(user),
+      user: profileUser(user),
       token,
     });
   }),
@@ -200,14 +213,14 @@ router.post(
     const token = await createSession(row.id);
     const now = new Date();
     await db.update(users).set({ lastSeenAt: now }).where(eq(users.id, row.id));
-    res.json({ user: publicUser({ ...row, lastSeenAt: now }), token });
+    res.json({ user: profileUser({ ...row, lastSeenAt: now }), token });
   }),
 );
 
 router.get('/auth/me', requireAuth, (req, res) => {
   const u = req.user as AuthUser;
   res.json({
-    user: publicUser(u),
+    user: profileUser(u),
   });
 });
 
@@ -265,7 +278,7 @@ router.post(
     const u = req.user as AuthUser;
     const avatar = validateAvatar(req.body?.avatar);
     const updated = await db.update(users).set({ avatar }).where(eq(users.id, u.id)).returning();
-    res.json({ user: publicUser(updated[0]) });
+    res.json({ user: profileUser(updated[0]) });
   }),
 );
 
@@ -275,7 +288,28 @@ router.delete(
   ah(async (req, res) => {
     const u = req.user as AuthUser;
     const updated = await db.update(users).set({ avatar: null }).where(eq(users.id, u.id)).returning();
-    res.json({ user: publicUser(updated[0]) });
+    res.json({ user: profileUser(updated[0]) });
+  }),
+);
+
+// ---------------------------------------------------------------- өөрийн нас, хүйс
+// Өөрийн профайл дээрх нас, хүйсийг шинэчилнэ — зөвхөн өөрийнхөө.
+// Биедээ байгаа талбарыг л шинэчилнэ; байхгүй талбар хуучин утгаараа
+// үлдэнэ. null (эсвэл хоосон мөр) илгээхэд тухайн талбар арилна (NULL).
+// Буруу нас/хүйс → 400 (Монгол мессежтэй). Хариу нь profileUser —
+// нас, хүйстэй (ганц хэрэглэгчийн хариулт).
+
+router.post(
+  '/me/profile',
+  requireAuth,
+  ah(async (req, res) => {
+    const u = req.user as AuthUser;
+    const body = (req.body ?? {}) as { age?: unknown; gender?: unknown };
+    const set: { age?: number | null; gender?: Gender | null } = {};
+    if ('age' in body) set.age = parseAge(body.age);
+    if ('gender' in body) set.gender = parseGender(body.gender);
+    const updated = await db.update(users).set(set).where(eq(users.id, u.id)).returning();
+    res.json({ user: profileUser(updated[0]) });
   }),
 );
 
@@ -331,7 +365,7 @@ router.get(
     const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
     if (!rows[0]) throw new HttpError(404, 'Хэрэглэгч олдсонгүй');
     const postRows = await db.select({ id: posts.id }).from(posts).where(eq(posts.authorId, id));
-    res.json({ user: publicUser(rows[0]), postCount: postRows.length });
+    res.json({ user: profileUser(rows[0]), postCount: postRows.length });
   }),
 );
 
@@ -1635,7 +1669,7 @@ router.post('/me/style', requireAuth, ah(async (req, res) => {
     nextFont = font as string | null;
   }
   const updated = await db.update(users).set({ textColor: nextColor, textFont: nextFont }).where(eq(users.id, u.id)).returning();
-  res.json({ user: publicUser(updated[0]) });
+  res.json({ user: profileUser(updated[0]) });
 }));
 
 // ---------------------------------------------------------------- хэрэглэгч устгах (зөвхөн том админ)
