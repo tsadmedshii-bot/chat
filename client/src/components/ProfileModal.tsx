@@ -3,6 +3,7 @@
 // Том зураг дээр дарахад дэлгэц дүүрэн харагдана (Lightbox).
 import { useEffect, useState } from 'react';
 import type { User, UserProfile } from '../../../shared/src/types';
+import { ageLabel, genderLabel } from '../../../shared/src/types';
 import { ApiError, adminBanUser, adminUnbanUser, getUserProfile, me } from '../api';
 import { Avatar, AngelBadge, RoleBadge } from './UserBadge';
 import Lightbox from './Lightbox';
@@ -192,6 +193,13 @@ export default function ProfileModal({
               {user.online ? '🟢 Онлайн — одоо байна' : '⚪ Офлайн'}
               {!user.online && user.lastSeenAt ? ` · Сүүлд идэвхтэй: ${lastSeenText(user.lastSeenAt)}` : ''}
             </p>
+            {/* Нас, хүйс — бөглөсөн үед л харагдана; хоосон бол мөр огт гарахгүй.
+                Чат, пост, гишүүдийн жагсаалтад хэзээ ч харагдахгүй — зөвхөн энэ цонхонд. */}
+            {[ageLabel(user.age), genderLabel(user.gender)].filter(Boolean).length > 0 && (
+              <p className="muted">
+                {[ageLabel(user.age), genderLabel(user.gender)].filter(Boolean).join(' · ')}
+              </p>
+            )}
             <div className="profile-stats">
               <div>
                 <strong>{profile.postCount}</strong>
