@@ -39,6 +39,12 @@ export const users = pgTable('users', {
   avatar: text('avatar'),
   /** Бичлэгийн өнгө ('#RRGGBB') — зөвхөн том админ онооно. NULL = анхдагч өнгө. */
   textColor: text('text_color'),
+  /** Нас (1–120) — ЗӨВХӨН профайл дээр харагдана (ганц хэрэглэгчийн
+      хариулт). NULL = оруулаагүй. Шалгалт нь шилжилт 0012-д. */
+  age: integer('age'),
+  /** Хүйс ('male' | 'female') — ЗӨВХӨН профайл дээр харагдана.
+      NULL = сонгоогүй. Шалгалт нь шилжилт 0012-д. */
+  gender: text('gender'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('users_username_unique').on(t.username)]);
 
